@@ -70,8 +70,10 @@ fn playfield_to_screen(playfield_pos: IVec2) -> Vec2 {
 }
 
 fn block_fall(blocks: Query<&mut PlayfieldPos, With<FallingBlock>>) {
-    for mut pos in blocks {
-        pos.0.y = (pos.0.y - 1).max(0);
+    if blocks.iter().all(|pos| pos.0.y > 0) {
+        for mut pos in blocks {
+            pos.0.y -= 1;
+        }
     }
 }
 
