@@ -78,13 +78,17 @@ fn handle_input(input: Res<ButtonInput<KeyCode>>, mut game: ResMut<GameState>) {
         game.execute(GameCommand::RotateLeft);
     }
 
-    if input.just_pressed(KeyCode::ArrowDown) {
+    if input.just_pressed(KeyCode::Space) {
+        game.execute(GameCommand::HardDrop);
+    } else if input.just_pressed(KeyCode::ArrowDown) {
         game.execute(GameCommand::SoftDrop);
     }
 }
 
-fn fall(mut game: ResMut<GameState>) {
-    game.execute(GameCommand::SoftDrop);
+fn fall(input: Res<ButtonInput<KeyCode>>, mut game: ResMut<GameState>) {
+    if !input.just_pressed(KeyCode::Space) {
+        game.execute(GameCommand::SoftDrop);
+    }
 }
 
 fn sync_visuals(

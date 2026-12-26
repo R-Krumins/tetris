@@ -29,6 +29,7 @@ pub struct GameState {
     active_blocks: [IVec2; 4],
     active_pos: IVec2,
     bag: VecDeque<Tetromino>,
+    game_over: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -49,10 +50,14 @@ impl GameState {
             active_blocks: TETROMINOS[0].blocks,
             active_pos: IVec2::new(4, 21),
             bag: VecDeque::from(TETROMINOS),
+            game_over: false,
         }
     }
 
     pub fn execute(&mut self, cmd: GameCommand) {
+        if self.game_over {
+            return;
+        }
         use GameCommand::*;
         match cmd {
             MoveRight => self.move_sideways(1),
@@ -60,7 +65,7 @@ impl GameState {
             RotateRight => self.rotate(1),
             RotateLeft => self.rotate(-1),
             SoftDrop => self.soft_place(),
-            HardDrop => unimplemented!(),
+            HardDrop => self.hard_place(),
         }
     }
 
@@ -84,22 +89,48 @@ impl GameState {
     }
 
     fn soft_place(&mut self) {
-        let pos = IVec2::new(self.active_pos.x, self.active_pos.y - 1);
-        if self.is_valid(pos, &self.active_blocks) {
-            self.active_pos = pos;
-        } else {
+        if !self.step_down() {
             self.place_active();
         }
     }
 
+    fn hard_place(&mut self) {
+        while self.step_down() {}
+        self.place_active();
+    }
+
+    fn step_down(&mut self) -> bool {
+        let pos = self.active_pos - IVec2::Y;
+        if self.is_valid(pos, &self.active_blocks) {
+            self.active_pos = pos;
+            true
+        } else {
+            false
+        }
+    }
+
     fn place_active(&mut self) {
-        for pos in self.active_block_pos() {
+        let blocks = self.active_block_pos();
+
+        // check if stack overflow
+        if blocks.iter().any(|pos| pos.y >= PLAYFIELD_HEIGHT) {
+            self.game_over = true;
+            return;
+        }
+
+        // place active blocks
+        for pos in blocks {
             self.playfield[(pos.y * PLAYFIELD_WIDTH + pos.x) as usize] =
                 Some(self.active_tetromino_kind);
         }
+
+        self.clear_lines();
+
+        // get next active
         let Some(tetromino) = self.bag.pop_front() else {
             return;
         };
+
         self.active_tetromino_kind = tetromino.kind;
         self.active_blocks = tetromino.blocks;
         self.active_pos = IVec2::new(4, 21);
@@ -116,6 +147,25 @@ impl GameState {
                 && (b.y >= PLAYFIELD_HEIGHT
                     || self.playfield[(b.y * PLAYFIELD_WIDTH + b.x) as usize].is_none())
         })
+    }
+
+    fn clear_lines(&mut self) {
+        let h = PLAYFIELD_HEIGHT as usize;
+        let w = PLAYFIELD_WIDTH as usize;
+
+        let mut y = 0;
+        while y < h {
+            let i = y * w;
+
+            let full_line = self.playfield[i..i + w].iter().all(|b| b.is_some());
+
+            if full_line {
+                self.playfield.copy_within(i + w.., i);
+                self.playfield[(h - 1) * w..].fill(None);
+            } else {
+                y += 1;
+            }
+        }
     }
 
     pub fn active_block_pos(&self) -> [IVec2; 4] {
