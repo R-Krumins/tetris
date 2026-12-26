@@ -2,233 +2,135 @@ use std::time::Duration;
 
 use bevy::{prelude::*, time::common_conditions::on_timer};
 
-use crate::tetromino::TETROMINOS;
-
-mod tetromino;
+use crate::core::{GameCommand, GameState, PLAYFIELD_HEIGHT, PLAYFIELD_WIDTH, TetrominoKind};
 
 const CELL_SIZE: f32 = 32.0;
-const PLAYFIELD_SIZE: IVec2 = IVec2::new(10, 20);
+
+mod core;
 
 fn main() {
     App::new()
+        .insert_resource(GameState::new())
         .add_plugins(DefaultPlugins)
-        .insert_resource(FallTimer(Timer::from_seconds(0.5, TimerMode::Repeating)))
         .add_systems(Startup, setup)
-        .add_systems(Update, move_falling_tetromino)
-        .add_systems(PostUpdate, update_falling_block_visuals)
-        .add_observer(on_land)
+        .add_systems(
+            Update,
+            (
+                handle_input,
+                fall.run_if(on_timer(Duration::from_millis(500))),
+            ),
+        )
+        .add_systems(PostUpdate, sync_visuals)
         .run();
 }
 
-#[derive(Resource)]
-struct Playfield {
-    cells: Vec<bool>,
-}
+#[derive(Component)]
+struct PlacedBlockIndex(usize);
 
 #[derive(Component)]
-struct Block;
-
-#[derive(Component)]
-struct FallingBlock(usize);
-
-#[derive(Clone, Component)]
-struct FallingTetromino {
-    pos: IVec2,
-    block_pos: [IVec2; 4],
-}
-
-#[derive(Event)]
-struct LandEvent;
-
-#[derive(Resource, Deref, DerefMut)]
-struct FallTimer(Timer);
+struct ActiveBlockIndex(usize);
 
 fn setup(mut cmd: Commands) {
-    cmd.insert_resource(Playfield::default());
-
-    cmd.spawn((
-        Sprite::from_color(
-            Color::srgb(0.1, 0.1, 0.1),
-            PLAYFIELD_SIZE.as_vec2() * CELL_SIZE,
+    // playfield
+    cmd.spawn(Sprite::from_color(
+        Color::srgb(0.2, 0.2, 0.2),
+        Vec2::new(
+            PLAYFIELD_WIDTH as f32 * CELL_SIZE,
+            PLAYFIELD_HEIGHT as f32 * CELL_SIZE,
         ),
-        Transform::default(),
     ));
 
+    // placed blocks
+    for y in 0..PLAYFIELD_HEIGHT {
+        for x in 0..PLAYFIELD_WIDTH {
+            cmd.spawn((
+                PlacedBlockIndex((y * PLAYFIELD_WIDTH + x) as usize),
+                Sprite::from_color(Color::WHITE, Vec2::splat(CELL_SIZE - 2.0)),
+                Transform::default().with_translation(grid_to_screen(x, y)),
+                Visibility::Hidden,
+            ));
+        }
+    }
+
+    // active blocks
+    for i in 0..4 {
+        cmd.spawn((
+            ActiveBlockIndex(i),
+            Sprite::from_color(Color::WHITE, Vec2::splat(CELL_SIZE - 2.0)),
+            Transform::default(),
+        ));
+    }
+
+    //camera
     cmd.spawn(Camera2d);
-
-    let tetromino = &TETROMINOS[1];
-
-    cmd.spawn(FallingTetromino {
-        pos: IVec2::new(4, 21),
-        block_pos: tetromino.blocks,
-    });
-
-    for i in 0..4 {
-        cmd.spawn((
-            FallingBlock(i),
-            Sprite::from_color(tetromino.color, Vec2::splat(CELL_SIZE)),
-            Transform::default(),
-        ));
-    }
 }
 
-fn playfield_to_screen(playfield_pos: IVec2) -> Vec2 {
-    let origin: Vec2 = -PLAYFIELD_SIZE.as_vec2() / 2.0 * CELL_SIZE + CELL_SIZE / 2.0;
-    origin + playfield_pos.as_vec2() * CELL_SIZE
-}
-
-fn move_falling_tetromino(
-    mut falling_tetromino: Single<&mut FallingTetromino>,
-    playfield: Res<Playfield>,
-    input: Res<ButtonInput<KeyCode>>,
-    mut fall_timer: ResMut<FallTimer>,
-    time: Res<Time>,
-    mut cmd: Commands,
-) {
-    let mut ft = falling_tetromino.clone();
-
-    // HARD DROP
-    if input.just_pressed(KeyCode::Space) {
-        let min_y = falling_tetromino
-            .block_pos
-            .iter()
-            .map(|pos| pos.y)
-            .min()
-            .unwrap()
-            .abs();
-
-        for i in (min_y..ft.pos.y).rev() {
-            ft.pos.y = i;
-            if ft.collided(&playfield) {
-                falling_tetromino.pos.y = i + 1;
-                cmd.trigger(LandEvent);
-                return;
-            }
-        }
-
-        falling_tetromino.pos.y = min_y;
-        cmd.trigger(LandEvent);
-        return;
+fn handle_input(input: Res<ButtonInput<KeyCode>>, mut game: ResMut<GameState>) {
+    if input.just_pressed(KeyCode::ArrowRight) {
+        game.execute(GameCommand::MoveRight);
+    } else if input.just_pressed(KeyCode::ArrowLeft) {
+        game.execute(GameCommand::MoveLeft);
     }
 
-    // ROTATE
     if input.just_pressed(KeyCode::ArrowUp) {
-        for pos in ft.block_pos.iter_mut() {
-            *pos = pos.perp();
-        }
+        game.execute(GameCommand::RotateRight);
     } else if input.just_pressed(KeyCode::KeyZ) {
-        for pos in ft.block_pos.iter_mut() {
-            *pos = -pos.perp();
-        }
+        game.execute(GameCommand::RotateLeft);
     }
 
-    // LEFT, RIGHT
-    if input.just_pressed(KeyCode::ArrowLeft) {
-        ft.pos.x -= 1;
-    } else if input.just_pressed(KeyCode::ArrowRight) {
-        ft.pos.x += 1;
+    if input.just_pressed(KeyCode::ArrowDown) {
+        game.execute(GameCommand::SoftDrop);
     }
+}
 
-    if ft.in_bounds() && !ft.collided(&playfield) {
-        **falling_tetromino = ft.clone();
-    }
+fn fall(mut game: ResMut<GameState>) {
+    game.execute(GameCommand::SoftDrop);
+}
 
-    if fall_timer.just_finished() {
-        if falling_tetromino.pos.y >= PLAYFIELD_SIZE.y {
-            falling_tetromino.pos.y -= 1;
-            return;
-        }
-
-        ft.pos.y -= 1;
-
-        if ft.block_pos.iter().any(|pos| ft.pos.y + pos.y < 0) || ft.collided(&playfield) {
-            cmd.trigger(LandEvent);
+fn sync_visuals(
+    placed_blocks: Query<(&mut Sprite, &mut Visibility, &PlacedBlockIndex)>,
+    active_blocks: Query<
+        (&mut Sprite, &mut Transform, &ActiveBlockIndex),
+        Without<PlacedBlockIndex>,
+    >,
+    game: ResMut<GameState>,
+) {
+    let playfield = game.playfield();
+    for (mut sprite, mut visiblity, idx) in placed_blocks {
+        if let Some(tetromino_kind) = playfield[idx.0] {
+            sprite.color = block_color(tetromino_kind).into();
+            *visiblity = Visibility::Visible;
         } else {
-            falling_tetromino.pos.y -= 1;
+            *visiblity = Visibility::Hidden;
         }
     }
 
-    fall_timer.tick(time.delta());
-}
-
-fn update_falling_block_visuals(
-    ft: Single<&FallingTetromino>,
-    visual_blocks: Query<(&mut Transform, &FallingBlock)>,
-) {
-    for (mut transform, idx) in visual_blocks {
-        let pos = ft.pos + ft.block_pos[idx.0];
-        transform.translation = playfield_to_screen(pos).extend(1.0);
+    let active = game.active_block_pos();
+    let color = block_color(game.active_tetromino_kind());
+    for (mut sprite, mut transform, idx) in active_blocks {
+        let pos = active[idx.0];
+        transform.translation = grid_to_screen(pos.x, pos.y);
+        sprite.color = color.into();
     }
 }
 
-fn on_land(
-    _: On<LandEvent>,
-    mut playfield: ResMut<Playfield>,
-    mut falling_tetromino: Single<&mut FallingTetromino>,
-    falling_blocks: Query<Entity, With<FallingBlock>>,
-    mut fall_timer: ResMut<FallTimer>,
-    mut cmd: Commands,
-    mut i: Local<usize>,
-) {
-    // update playfield data
-    for pos in falling_tetromino.block_pos {
-        let p = falling_tetromino.pos + pos;
-        let x = p.x as usize;
-        let y = p.y as usize;
-        let w = PLAYFIELD_SIZE.x as usize;
-        playfield.cells[y * w + x] = true;
-    }
-
-    // make visuals into non falling blocks
-    for entity in falling_blocks {
-        cmd.entity(entity).remove::<FallingBlock>();
-        cmd.entity(entity).insert(Block);
-    }
-
-    let new_tetromino = &TETROMINOS[*i % TETROMINOS.len()];
-    *i += 1;
-
-    **falling_tetromino = FallingTetromino {
-        pos: IVec2::new(4, 21),
-        block_pos: new_tetromino.blocks,
-    };
-
-    for i in 0..4 {
-        cmd.spawn((
-            FallingBlock(i),
-            Sprite::from_color(new_tetromino.color, Vec2::splat(CELL_SIZE)),
-            Transform::default(),
-        ));
-    }
-
-    fall_timer.reset();
-}
-
-impl Default for Playfield {
-    fn default() -> Self {
-        Self {
-            cells: vec![false; PLAYFIELD_SIZE.element_product() as usize],
-        }
+fn block_color(kind: TetrominoKind) -> Srgba {
+    use TetrominoKind::*;
+    use bevy::color::palettes::css;
+    match kind {
+        I => css::LIGHT_BLUE,
+        J => css::DARK_BLUE,
+        L => css::ORANGE,
+        O => css::YELLOW,
+        S => css::GREEN,
+        Z => css::RED,
+        T => css::MAGENTA,
     }
 }
 
-impl FallingTetromino {
-    fn in_bounds(&self) -> bool {
-        self.block_pos.iter().all(|pos| {
-            let p = self.pos + pos;
-            p.y >= 0 && p.x >= 0 && p.x < PLAYFIELD_SIZE.x
-        })
-    }
-
-    fn collided(&self, pl: &Playfield) -> bool {
-        let check = |idx| {
-            let p: IVec2 = self.pos + self.block_pos[idx];
-            if p.y >= PLAYFIELD_SIZE.y {
-                return false;
-            }
-            let i = (p.y * PLAYFIELD_SIZE.x + p.x) as usize;
-            pl.cells[i]
-        };
-        check(0) || check(1) || check(2) || check(3)
-    }
+fn grid_to_screen(x: i32, y: i32) -> Vec3 {
+    let origin = -Vec2::new(PLAYFIELD_WIDTH as f32, PLAYFIELD_HEIGHT as f32) / 2.0 * CELL_SIZE
+        + CELL_SIZE / 2.0;
+    let pos = origin + Vec2::new(x as f32, y as f32) * CELL_SIZE;
+    pos.extend(1.0)
 }

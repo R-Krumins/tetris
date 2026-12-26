@@ -1,0 +1,203 @@
+use std::collections::VecDeque;
+
+use bevy::{ecs::resource::Resource, math::IVec2};
+
+pub const PLAYFIELD_WIDTH: i32 = 10;
+pub const PLAYFIELD_HEIGHT: i32 = 20;
+
+#[derive(Clone, Copy)]
+struct Tetromino {
+    kind: TetrominoKind,
+    blocks: [IVec2; 4],
+}
+
+#[derive(Clone, Copy)]
+pub enum TetrominoKind {
+    I,
+    O,
+    Z,
+    S,
+    T,
+    L,
+    J,
+}
+
+#[derive(Resource)]
+pub struct GameState {
+    playfield: Vec<Option<TetrominoKind>>,
+    active_tetromino_kind: TetrominoKind,
+    active_blocks: [IVec2; 4],
+    active_pos: IVec2,
+    bag: VecDeque<Tetromino>,
+}
+
+#[derive(Clone, Copy)]
+pub enum GameCommand {
+    MoveRight,
+    MoveLeft,
+    RotateRight,
+    RotateLeft,
+    SoftDrop,
+    HardDrop,
+}
+
+impl GameState {
+    pub fn new() -> Self {
+        Self {
+            playfield: vec![None; (PLAYFIELD_WIDTH * PLAYFIELD_HEIGHT) as usize],
+            active_tetromino_kind: TETROMINOS[0].kind,
+            active_blocks: TETROMINOS[0].blocks,
+            active_pos: IVec2::new(4, 21),
+            bag: VecDeque::from(TETROMINOS),
+        }
+    }
+
+    pub fn execute(&mut self, cmd: GameCommand) {
+        use GameCommand::*;
+        match cmd {
+            MoveRight => self.move_sideways(1),
+            MoveLeft => self.move_sideways(-1),
+            RotateRight => self.rotate(1),
+            RotateLeft => self.rotate(-1),
+            SoftDrop => self.soft_place(),
+            HardDrop => unimplemented!(),
+        }
+    }
+
+    fn move_sideways(&mut self, direction: i32) {
+        let pos = IVec2::new(self.active_pos.x + direction, self.active_pos.y);
+        if self.is_valid(pos, &self.active_blocks) {
+            self.active_pos = pos;
+        }
+    }
+
+    fn rotate(&mut self, direction: i32) {
+        let blocks = [
+            self.active_blocks[0].perp() * direction,
+            self.active_blocks[1].perp() * direction,
+            self.active_blocks[2].perp() * direction,
+            self.active_blocks[3].perp() * direction,
+        ];
+        if self.is_valid(self.active_pos, &blocks) {
+            self.active_blocks = blocks;
+        }
+    }
+
+    fn soft_place(&mut self) {
+        let pos = IVec2::new(self.active_pos.x, self.active_pos.y - 1);
+        if self.is_valid(pos, &self.active_blocks) {
+            self.active_pos = pos;
+        } else {
+            self.place_active();
+        }
+    }
+
+    fn place_active(&mut self) {
+        for pos in self.active_block_pos() {
+            self.playfield[(pos.y * PLAYFIELD_WIDTH + pos.x) as usize] =
+                Some(self.active_tetromino_kind);
+        }
+        let Some(tetromino) = self.bag.pop_front() else {
+            return;
+        };
+        self.active_tetromino_kind = tetromino.kind;
+        self.active_blocks = tetromino.blocks;
+        self.active_pos = IVec2::new(4, 21);
+        if self.bag.len() < TETROMINOS.len() {
+            self.bag.extend(TETROMINOS);
+        }
+    }
+
+    fn is_valid(&self, pos: IVec2, blocks: &[IVec2]) -> bool {
+        blocks.iter().map(|b| pos + *b).all(|b| {
+            b.x >= 0
+                && b.x < PLAYFIELD_WIDTH
+                && b.y >= 0
+                && (b.y >= PLAYFIELD_HEIGHT
+                    || self.playfield[(b.y * PLAYFIELD_WIDTH + b.x) as usize].is_none())
+        })
+    }
+
+    pub fn active_block_pos(&self) -> [IVec2; 4] {
+        [
+            self.active_pos + self.active_blocks[0],
+            self.active_pos + self.active_blocks[1],
+            self.active_pos + self.active_blocks[2],
+            self.active_pos + self.active_blocks[3],
+        ]
+    }
+
+    pub fn playfield(&self) -> &[Option<TetrominoKind>] {
+        &self.playfield
+    }
+
+    pub fn active_tetromino_kind(&self) -> TetrominoKind {
+        self.active_tetromino_kind
+    }
+}
+
+const TETROMINOS: [Tetromino; 7] = [
+    Tetromino {
+        kind: TetrominoKind::I,
+        blocks: [
+            IVec2::new(-1, 0),
+            IVec2::new(0, 0),
+            IVec2::new(1, 0),
+            IVec2::new(2, 0),
+        ],
+    },
+    Tetromino {
+        kind: TetrominoKind::O,
+        blocks: [
+            IVec2::new(0, 0),
+            IVec2::new(1, 0),
+            IVec2::new(0, 1),
+            IVec2::new(1, 1),
+        ],
+    },
+    Tetromino {
+        kind: TetrominoKind::Z,
+        blocks: [
+            IVec2::new(-1, 1),
+            IVec2::new(0, 1),
+            IVec2::new(0, 0),
+            IVec2::new(1, 0),
+        ],
+    },
+    Tetromino {
+        kind: TetrominoKind::S,
+        blocks: [
+            IVec2::new(-1, 0),
+            IVec2::new(0, 0),
+            IVec2::new(0, 1),
+            IVec2::new(1, 1),
+        ],
+    },
+    Tetromino {
+        kind: TetrominoKind::T,
+        blocks: [
+            IVec2::new(-1, 0),
+            IVec2::new(0, 0),
+            IVec2::new(1, 0),
+            IVec2::new(0, 1),
+        ],
+    },
+    Tetromino {
+        kind: TetrominoKind::L,
+        blocks: [
+            IVec2::new(-1, 0),
+            IVec2::new(0, 0),
+            IVec2::new(1, 0),
+            IVec2::new(1, 1),
+        ],
+    },
+    Tetromino {
+        kind: TetrominoKind::J,
+        blocks: [
+            IVec2::new(-1, 1),
+            IVec2::new(-1, 0),
+            IVec2::new(0, 0),
+            IVec2::new(1, 0),
+        ],
+    },
+];
