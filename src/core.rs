@@ -28,6 +28,7 @@ pub struct GameState {
     active_tetromino_kind: TetrominoKind,
     active_blocks: [IVec2; 4],
     active_pos: IVec2,
+    ghost_pos: IVec2,
     bag: VecDeque<Tetromino>,
     game_over: bool,
 }
@@ -49,6 +50,7 @@ impl GameState {
             active_tetromino_kind: TETROMINOS[0].kind,
             active_blocks: TETROMINOS[0].blocks,
             active_pos: IVec2::new(4, 21),
+            ghost_pos: IVec2::new(4, 0),
             bag: VecDeque::from(TETROMINOS),
             game_over: false,
         }
@@ -67,6 +69,7 @@ impl GameState {
             SoftDrop => self.soft_place(),
             HardDrop => self.hard_place(),
         }
+        self.update_ghost_pos();
     }
 
     fn move_sideways(&mut self, direction: i32) {
@@ -89,24 +92,17 @@ impl GameState {
     }
 
     fn soft_place(&mut self) {
-        if !self.step_down() {
+        let pos = self.active_pos - IVec2::Y;
+        if self.is_valid(pos, &self.active_blocks) {
+            self.active_pos = pos;
+        } else {
             self.place_active();
         }
     }
 
     fn hard_place(&mut self) {
-        while self.step_down() {}
+        self.active_pos = self.ghost_pos;
         self.place_active();
-    }
-
-    fn step_down(&mut self) -> bool {
-        let pos = self.active_pos - IVec2::Y;
-        if self.is_valid(pos, &self.active_blocks) {
-            self.active_pos = pos;
-            true
-        } else {
-            false
-        }
     }
 
     fn place_active(&mut self) {
@@ -168,12 +164,29 @@ impl GameState {
         }
     }
 
+    fn update_ghost_pos(&mut self) {
+        let mut pos = self.active_pos - IVec2::Y;
+        while self.is_valid(pos, &self.active_blocks) {
+            pos.y -= 1;
+        }
+        self.ghost_pos = pos + IVec2::Y;
+    }
+
     pub fn active_block_pos(&self) -> [IVec2; 4] {
         [
             self.active_pos + self.active_blocks[0],
             self.active_pos + self.active_blocks[1],
             self.active_pos + self.active_blocks[2],
             self.active_pos + self.active_blocks[3],
+        ]
+    }
+
+    pub fn ghost_block_pos(&self) -> [IVec2; 4] {
+        [
+            self.ghost_pos + self.active_blocks[0],
+            self.ghost_pos + self.active_blocks[1],
+            self.ghost_pos + self.active_blocks[2],
+            self.ghost_pos + self.active_blocks[3],
         ]
     }
 

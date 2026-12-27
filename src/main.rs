@@ -25,10 +25,11 @@ fn main() {
 }
 
 #[derive(Component)]
-struct PlacedBlockIndex(usize);
-
-#[derive(Component)]
-struct ActiveBlockIndex(usize);
+enum BlockIndex {
+    Placed(usize),
+    Active(usize),
+    Ghost(usize),
+}
 
 fn setup(mut cmd: Commands) {
     // playfield
@@ -44,7 +45,7 @@ fn setup(mut cmd: Commands) {
     for y in 0..PLAYFIELD_HEIGHT {
         for x in 0..PLAYFIELD_WIDTH {
             cmd.spawn((
-                PlacedBlockIndex((y * PLAYFIELD_WIDTH + x) as usize),
+                BlockIndex::Placed((y * PLAYFIELD_WIDTH + x) as usize),
                 Sprite::from_color(Color::WHITE, Vec2::splat(CELL_SIZE - 2.0)),
                 Transform::default().with_translation(grid_to_screen(x, y)),
                 Visibility::Hidden,
@@ -55,7 +56,25 @@ fn setup(mut cmd: Commands) {
     // active blocks
     for i in 0..4 {
         cmd.spawn((
-            ActiveBlockIndex(i),
+            BlockIndex::Active(i),
+            Sprite::from_color(Color::WHITE, Vec2::splat(CELL_SIZE - 2.0)),
+            Transform::default(),
+        ));
+    }
+
+    // active blocks
+    for i in 0..4 {
+        cmd.spawn((
+            BlockIndex::Active(i),
+            Sprite::from_color(Color::WHITE, Vec2::splat(CELL_SIZE - 2.0)),
+            Transform::default(),
+        ));
+    }
+
+    // ghost blocks
+    for i in 0..4 {
+        cmd.spawn((
+            BlockIndex::Ghost(i),
             Sprite::from_color(Color::WHITE, Vec2::splat(CELL_SIZE - 2.0)),
             Transform::default(),
         ));
@@ -92,29 +111,35 @@ fn fall(input: Res<ButtonInput<KeyCode>>, mut game: ResMut<GameState>) {
 }
 
 fn sync_visuals(
-    placed_blocks: Query<(&mut Sprite, &mut Visibility, &PlacedBlockIndex)>,
-    active_blocks: Query<
-        (&mut Sprite, &mut Transform, &ActiveBlockIndex),
-        Without<PlacedBlockIndex>,
-    >,
+    blocks: Query<(&BlockIndex, &mut Sprite, &mut Visibility, &mut Transform)>,
     game: ResMut<GameState>,
 ) {
-    let playfield = game.playfield();
-    for (mut sprite, mut visiblity, idx) in placed_blocks {
-        if let Some(tetromino_kind) = playfield[idx.0] {
-            sprite.color = block_color(tetromino_kind).into();
-            *visiblity = Visibility::Visible;
-        } else {
-            *visiblity = Visibility::Hidden;
-        }
-    }
-
+    let placed = game.playfield();
     let active = game.active_block_pos();
-    let color = block_color(game.active_tetromino_kind());
-    for (mut sprite, mut transform, idx) in active_blocks {
-        let pos = active[idx.0];
-        transform.translation = grid_to_screen(pos.x, pos.y);
-        sprite.color = color.into();
+    let ghost = game.ghost_block_pos();
+    let active_color = block_color(game.active_tetromino_kind());
+
+    for (block_index, mut sprite, mut visiblity, mut transform) in blocks {
+        match block_index {
+            BlockIndex::Placed(idx) => {
+                if let Some(kind) = placed[*idx] {
+                    sprite.color = block_color(kind).into();
+                    *visiblity = Visibility::Visible;
+                } else {
+                    *visiblity = Visibility::Hidden;
+                }
+            }
+            BlockIndex::Active(idx) => {
+                let pos = active[*idx];
+                transform.translation = grid_to_screen(pos.x, pos.y);
+                sprite.color = active_color.into();
+            }
+            BlockIndex::Ghost(idx) => {
+                let pos = ghost[*idx];
+                transform.translation = grid_to_screen(pos.x, pos.y);
+                sprite.color = active_color.with_alpha(0.2).into();
+            }
+        }
     }
 }
 
