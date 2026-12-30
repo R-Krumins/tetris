@@ -96,25 +96,79 @@ fn setup(mut cmd: Commands) {
     cmd.spawn(Camera2d);
 }
 
-fn handle_input(input: Res<ButtonInput<KeyCode>>, mut game: ResMut<GameState>, mut cmd: Commands) {
-    if input.just_pressed(KeyCode::ArrowRight) {
-        game.execute(GameCommand::MoveRight);
-    } else if input.just_pressed(KeyCode::ArrowLeft) {
-        game.execute(GameCommand::MoveLeft);
+fn handle_input(
+    input: Res<ButtonInput<KeyCode>>,
+    mut game: ResMut<GameState>,
+    mut cmd: Commands,
+    time: Res<Time>,
+    mut timer1: Local<Timer>,
+    mut timer2: Local<Timer>,
+    mut prev_dir_key: Local<Option<KeyCode>>,
+) {
+    let delta = time.delta();
+
+    // left/right
+    let left = KeyCode::ArrowLeft;
+    let right = KeyCode::ArrowRight;
+
+    let active_dir_key = if input.just_pressed(left) {
+        Some(left)
+    } else if input.just_pressed(right) {
+        Some(right)
+    } else if let Some(prev) = *prev_dir_key
+        && input.pressed(prev)
+    {
+        Some(prev)
+    } else if input.pressed(left) {
+        Some(left)
+    } else if input.pressed(right) {
+        Some(right)
+    } else {
+        None
+    };
+
+    let dir_changed = *prev_dir_key != active_dir_key;
+    *prev_dir_key = active_dir_key;
+
+    if let Some(key) = active_dir_key {
+        let move_now = if dir_changed {
+            *timer1 = Timer::from_seconds(0.2, TimerMode::Once);
+            true
+        } else if timer1.tick(delta).just_finished() {
+            *timer1 = Timer::from_seconds(0.05, TimerMode::Once);
+            true
+        } else {
+            false
+        };
+
+        if move_now {
+            let movement = if key == left {
+                GameCommand::MoveLeft
+            } else {
+                GameCommand::MoveRight
+            };
+            game.execute(movement);
+        }
     }
 
+    // rotation
     if input.just_pressed(KeyCode::ArrowUp) {
         game.execute(GameCommand::RotateRight);
     } else if input.just_pressed(KeyCode::KeyZ) {
         game.execute(GameCommand::RotateLeft);
     }
 
-    if input.just_pressed(KeyCode::Space) {
-        if let Some(score_event) = game.execute(GameCommand::HardDrop) {
+    // soft drop
+    if input.pressed(KeyCode::ArrowDown) && timer2.tick(delta).just_finished() {
+        if let Some(score_event) = game.execute(GameCommand::SoftDrop) {
             cmd.trigger(score_event);
         }
-    } else if input.just_pressed(KeyCode::ArrowDown) {
-        if let Some(score_event) = game.execute(GameCommand::SoftDrop) {
+        *timer2 = Timer::from_seconds(0.05, TimerMode::Once);
+    }
+
+    // hard drop
+    if input.just_pressed(KeyCode::Space) {
+        if let Some(score_event) = game.execute(GameCommand::HardDrop) {
             cmd.trigger(score_event);
         }
     }
