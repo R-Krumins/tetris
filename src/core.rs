@@ -1,6 +1,9 @@
 use std::collections::VecDeque;
 
-use bevy::{ecs::resource::Resource, math::IVec2};
+use bevy::{
+    ecs::{event::Event, resource::Resource},
+    math::IVec2,
+};
 
 pub const PLAYFIELD_WIDTH: i32 = 10;
 pub const PLAYFIELD_HEIGHT: i32 = 20;
@@ -32,6 +35,20 @@ pub struct GameState {
     ghost_pos: IVec2,
     bag: VecDeque<Tetromino>,
     game_over: bool,
+    score: u32,
+}
+
+pub enum ScoreKind {
+    Single,
+    Double,
+    Triple,
+    Tetris,
+}
+
+#[derive(Event)]
+pub struct ScoreEvent {
+    pub kind: ScoreKind,
+    pub lines_cleared: Vec<usize>,
 }
 
 #[derive(Clone, Copy)]
@@ -55,23 +72,30 @@ impl GameState {
             ghost_pos: IVec2::new(4, 0),
             bag: VecDeque::from(TETROMINOS),
             game_over: false,
+            score: 0,
         }
     }
 
-    pub fn execute(&mut self, cmd: GameCommand) {
+    pub fn execute(&mut self, cmd: GameCommand) -> Option<ScoreEvent> {
+        let mut result = None;
+
         if self.game_over {
-            return;
+            return result;
         }
+
         use GameCommand::*;
         match cmd {
             MoveRight => self.move_sideways(1),
             MoveLeft => self.move_sideways(-1),
             RotateRight => self.rotate(1),
             RotateLeft => self.rotate(-1),
-            SoftDrop => self.soft_place(),
-            HardDrop => self.hard_place(),
+            SoftDrop => result = self.soft_place(),
+            HardDrop => result = self.hard_place(),
         }
+
         self.update_ghost_pos();
+
+        result
     }
 
     fn move_sideways(&mut self, direction: i32) {
@@ -110,27 +134,29 @@ impl GameState {
         }
     }
 
-    fn soft_place(&mut self) {
+    fn soft_place(&mut self) -> Option<ScoreEvent> {
         let pos = self.active_pos - IVec2::Y;
         if self.is_valid(pos, &self.active_blocks) {
             self.active_pos = pos;
+            None
         } else {
-            self.place_active();
+            self.place_active()
         }
     }
 
-    fn hard_place(&mut self) {
+    fn hard_place(&mut self) -> Option<ScoreEvent> {
         self.active_pos = self.ghost_pos;
-        self.place_active();
+        self.place_active()
     }
 
-    fn place_active(&mut self) {
+    fn place_active(&mut self) -> Option<ScoreEvent> {
+        let mut result = None;
         let blocks = self.active_block_pos();
 
         // check if stack overflow
         if blocks.iter().any(|pos| pos.y >= PLAYFIELD_HEIGHT) {
             self.game_over = true;
-            return;
+            return result;
         }
 
         // place active blocks
@@ -139,20 +165,39 @@ impl GameState {
                 Some(self.active_tetromino_kind);
         }
 
-        self.clear_lines();
+        let lines_cleared = self.clear_lines();
+
+        if !lines_cleared.is_empty() {
+            let kind = match lines_cleared.len() {
+                1 => ScoreKind::Single,
+                2 => ScoreKind::Double,
+                3 => ScoreKind::Triple,
+                4 => ScoreKind::Tetris,
+                _ => unreachable!(),
+            };
+
+            self.score += kind.value();
+            result = Some(ScoreEvent {
+                kind,
+                lines_cleared,
+            });
+        }
 
         // get next active
         let Some(tetromino) = self.bag.pop_front() else {
-            return;
+            return result;
         };
 
         self.active_tetromino_kind = tetromino.kind;
         self.active_blocks = tetromino.blocks;
         self.active_pos = IVec2::new(4, 21);
         self.active_rotation = 0;
+
+        // refill bag
         if self.bag.len() < TETROMINOS.len() {
             self.bag.extend(TETROMINOS);
         }
+        result
     }
 
     fn is_valid(&self, pos: IVec2, blocks: &[IVec2]) -> bool {
@@ -165,9 +210,11 @@ impl GameState {
         })
     }
 
-    fn clear_lines(&mut self) {
+    fn clear_lines(&mut self) -> Vec<usize> {
         let h = PLAYFIELD_HEIGHT as usize;
         let w = PLAYFIELD_WIDTH as usize;
+
+        let mut lines_cleared = Vec::new();
 
         let mut y = 0;
         while y < h {
@@ -176,12 +223,15 @@ impl GameState {
             let full_line = self.playfield[i..i + w].iter().all(|b| b.is_some());
 
             if full_line {
+                lines_cleared.push(y + lines_cleared.len());
                 self.playfield.copy_within(i + w.., i);
                 self.playfield[(h - 1) * w..].fill(None);
             } else {
                 y += 1;
             }
         }
+
+        lines_cleared
     }
 
     fn update_ghost_pos(&mut self) {
@@ -216,6 +266,32 @@ impl GameState {
 
     pub fn active_tetromino_kind(&self) -> TetrominoKind {
         self.active_tetromino_kind
+    }
+
+    pub fn score(&self) -> u32 {
+        self.score
+    }
+}
+
+impl ScoreKind {
+    pub fn value(&self) -> u32 {
+        use ScoreKind::*;
+        match self {
+            Single => 40,
+            Double => 100,
+            Triple => 300,
+            Tetris => 1200,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        use ScoreKind::*;
+        match self {
+            Single => "Single",
+            Double => "Double",
+            Triple => "Triple",
+            Tetris => "Tetris",
+        }
     }
 }
 

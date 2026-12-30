@@ -2,7 +2,9 @@ use std::time::Duration;
 
 use bevy::{prelude::*, time::common_conditions::on_timer};
 
-use crate::core::{GameCommand, GameState, PLAYFIELD_HEIGHT, PLAYFIELD_WIDTH, TetrominoKind};
+use crate::core::{
+    GameCommand, GameState, PLAYFIELD_HEIGHT, PLAYFIELD_WIDTH, ScoreEvent, TetrominoKind,
+};
 
 const CELL_SIZE: f32 = 32.0;
 
@@ -21,6 +23,7 @@ fn main() {
             ),
         )
         .add_systems(PostUpdate, sync_visuals)
+        .add_observer(on_score)
         .run();
 }
 
@@ -31,14 +34,23 @@ enum BlockIndex {
     Ghost(usize),
 }
 
+#[derive(Component)]
+struct ScoreText;
+
 fn setup(mut cmd: Commands) {
+    let playfield_width = PLAYFIELD_WIDTH as f32 * CELL_SIZE;
+    let playfield_height = PLAYFIELD_HEIGHT as f32 * CELL_SIZE;
     // playfield
     cmd.spawn(Sprite::from_color(
         Color::srgb(0.2, 0.2, 0.2),
-        Vec2::new(
-            PLAYFIELD_WIDTH as f32 * CELL_SIZE,
-            PLAYFIELD_HEIGHT as f32 * CELL_SIZE,
-        ),
+        Vec2::new(playfield_width, playfield_height),
+    ));
+
+    // score text
+    cmd.spawn((
+        ScoreText,
+        Text2d::new("0"),
+        Transform::from_xyz(0.0, playfield_height / 2.0 + 16.0, 2.0),
     ));
 
     // placed blocks
@@ -84,7 +96,7 @@ fn setup(mut cmd: Commands) {
     cmd.spawn(Camera2d);
 }
 
-fn handle_input(input: Res<ButtonInput<KeyCode>>, mut game: ResMut<GameState>) {
+fn handle_input(input: Res<ButtonInput<KeyCode>>, mut game: ResMut<GameState>, mut cmd: Commands) {
     if input.just_pressed(KeyCode::ArrowRight) {
         game.execute(GameCommand::MoveRight);
     } else if input.just_pressed(KeyCode::ArrowLeft) {
@@ -98,15 +110,21 @@ fn handle_input(input: Res<ButtonInput<KeyCode>>, mut game: ResMut<GameState>) {
     }
 
     if input.just_pressed(KeyCode::Space) {
-        game.execute(GameCommand::HardDrop);
+        if let Some(score_event) = game.execute(GameCommand::HardDrop) {
+            cmd.trigger(score_event);
+        }
     } else if input.just_pressed(KeyCode::ArrowDown) {
-        game.execute(GameCommand::SoftDrop);
+        if let Some(score_event) = game.execute(GameCommand::SoftDrop) {
+            cmd.trigger(score_event);
+        }
     }
 }
 
-fn fall(input: Res<ButtonInput<KeyCode>>, mut game: ResMut<GameState>) {
+fn fall(input: Res<ButtonInput<KeyCode>>, mut game: ResMut<GameState>, mut cmd: Commands) {
     if !input.just_pressed(KeyCode::Space) {
-        game.execute(GameCommand::SoftDrop);
+        if let Some(score_event) = game.execute(GameCommand::SoftDrop) {
+            cmd.trigger(score_event);
+        }
     }
 }
 
@@ -141,6 +159,16 @@ fn sync_visuals(
             }
         }
     }
+}
+
+fn on_score(
+    e: On<ScoreEvent>,
+    mut score_text: Single<&mut Text2d, With<ScoreText>>,
+    game: Res<GameState>,
+) {
+    score_text.0 = game.score().to_string();
+    let text = format!("{} +{}", e.kind.as_str(), e.kind.value());
+    info!(text);
 }
 
 fn block_color(kind: TetrominoKind) -> Srgba {
