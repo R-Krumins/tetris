@@ -28,6 +28,7 @@ pub struct GameState {
     active_tetromino_kind: TetrominoKind,
     active_blocks: [IVec2; 4],
     active_pos: IVec2,
+    active_rotation: usize,
     ghost_pos: IVec2,
     bag: VecDeque<Tetromino>,
     game_over: bool,
@@ -50,6 +51,7 @@ impl GameState {
             active_tetromino_kind: TETROMINOS[0].kind,
             active_blocks: TETROMINOS[0].blocks,
             active_pos: IVec2::new(4, 21),
+            active_rotation: 0,
             ghost_pos: IVec2::new(4, 0),
             bag: VecDeque::from(TETROMINOS),
             game_over: false,
@@ -81,13 +83,30 @@ impl GameState {
 
     fn rotate(&mut self, direction: i32) {
         let blocks = [
-            self.active_blocks[0].perp() * direction,
-            self.active_blocks[1].perp() * direction,
-            self.active_blocks[2].perp() * direction,
-            self.active_blocks[3].perp() * direction,
+            self.active_blocks[0].perp() * -direction,
+            self.active_blocks[1].perp() * -direction,
+            self.active_blocks[2].perp() * -direction,
+            self.active_blocks[3].perp() * -direction,
         ];
-        if self.is_valid(self.active_pos, &blocks) {
-            self.active_blocks = blocks;
+
+        let new_rotation = (self.active_rotation as i32 + direction).rem_euclid(4) as usize;
+        let table = match self.active_tetromino_kind {
+            TetrominoKind::I => &I_WALL_KICK_OFFSETS,
+            TetrominoKind::O => return,
+            _ => &WALL_KICK_OFFSETS,
+        };
+
+        for i in 0..5 {
+            let a = table[self.active_rotation][i];
+            let b = table[new_rotation][i];
+            let offset = a - b;
+            let pos = self.active_pos + offset;
+            if self.is_valid(pos, &blocks) {
+                self.active_blocks = blocks;
+                self.active_pos = pos;
+                self.active_rotation = new_rotation;
+                break;
+            }
         }
     }
 
@@ -130,6 +149,7 @@ impl GameState {
         self.active_tetromino_kind = tetromino.kind;
         self.active_blocks = tetromino.blocks;
         self.active_pos = IVec2::new(4, 21);
+        self.active_rotation = 0;
         if self.bag.len() < TETROMINOS.len() {
             self.bag.extend(TETROMINOS);
         }
@@ -198,6 +218,26 @@ impl GameState {
         self.active_tetromino_kind
     }
 }
+
+macro_rules! wall_kick_offsets {
+    ($([$(($x:expr, $y:expr)),* $(,)?]),* $(,)?) => {
+        [$([$(IVec2::new($x, $y)),*]),*]
+    };
+}
+
+const WALL_KICK_OFFSETS: [[IVec2; 5]; 4] = wall_kick_offsets![
+    [(0, 0), (0, 0), (0, 0), (0, 0), (0, 0)],
+    [(0, 0), (1, 0), (1, -1), (0, 2), (1, 2)],
+    [(0, 0), (0, 0), (0, 0), (0, 0), (0, 0)],
+    [(0, 0), (-1, 0), (-1, -1), (0, 2), (-1, 2)],
+];
+
+const I_WALL_KICK_OFFSETS: [[IVec2; 5]; 4] = wall_kick_offsets![
+    [(0, 0), (-1, 0), (2, 0), (-1, -0), (2, 0)],
+    [(-1, 0), (0, 0), (0, 0), (0, 1), (0, -2)],
+    [(-1, 1), (1, 1), (-2, 1), (1, 0), (-2, 0)],
+    [(0, 1), (0, 1), (0, 1), (0, -1), (0, 2)],
+];
 
 const TETROMINOS: [Tetromino; 7] = [
     Tetromino {
